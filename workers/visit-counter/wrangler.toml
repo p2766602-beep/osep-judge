@@ -6,6 +6,15 @@ compatibility_date = "2026-08-31"
 # 允許呼叫的前端網域（正式環境+本機開發），多個網域用逗號分隔，不含結尾斜線
 ALLOWED_ORIGINS = "https://p2766602-beep.github.io,http://localhost:8601"
 
+# 舊KV只留唯讀搬家用（第一次請求讀舊值當D1起點），確認D1數字正確後可移除。
 [[kv_namespaces]]
 binding = "VISIT_COUNTER"
 id = "88a4a90fa9ea46138c8a8b6e869ca498"
+
+# 2026-12-11起計數改存D1（KV免費方案每天只有1,000次寫入，曾連續兩天用完）。
+# D1資料庫於2026-12-11以 `wrangler d1 create osep-judge-visit-counter` 建立。
+[[d1_databases]]
+binding = "COUNTER_DB"
+database_name = "osep-judge-visit-counter"
+database_id = "52549f69-bf01-49ac-b23a-78ac7fb74da4"
+migrations_dir = "migrations"

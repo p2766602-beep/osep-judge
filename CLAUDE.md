@@ -398,3 +398,23 @@ GitHub Pages CDN還沒完全生效，也可能是build/deploy時序上的偶發�
   `feedback_chrome_remote_desktop_conflicts_with_browser_automation.md`，不用重新從頭排查。
 - 這台是**學校電腦**（`DESKTOP-GVEE6GT`），YOSEP其餘三個子專案換電腦時的雙電腦同步規則
   （見根目錄`CLAUDE.md`）同樣適用於這裡：換機器要記得`git pull`同步。
+
+## 造訪計數器由KV搬到D1（2026-12-11）
+
+**起因**：Cloudflare gmail帳號（`a97630fe…`）在2026-12-07、12-08連續用完Workers KV免費額度
+（每天1,000次寫入）。一開始以為是Bebras，用GraphQL（`kvOperationsAdaptiveGroups`／
+`workersInvocationsAdaptive`）查證後確認**唯一有寫入的是`osep-judge-visit-counter`**：
+前端`judge-panel.jsx`每開一次頁面就POST `/hit`，Worker每次get+put一次KV，上課日每天
+600~1,100次寫入（12/7 1,120、12/8 1,009）；請求集中在台灣上課時段08~15點，是真實學生
+不是爬蟲。同期Bebras兩個Worker請求數為0、BEBRAS_KV讀寫皆0。因為KV額度是**整個帳號共用**，
+計數器用完會連帶讓Bebras/BlocklyYdws ai-companion等其他Worker寫不進KV。
+
+**改法（`workers/visit-counter/`）**：計數改存D1資料庫`osep-judge-visit-counter`
+（`database_id 52549f69-…`，binding `COUNTER_DB`，表`counter(k,n)`，schema在`migrations/`），
+`/hit`用`UPDATE counter SET n = n + 1 ... RETURNING n`原子遞增（也順便解決KV get-then-put
+併發漏算）。D1還沒有資料列時，第一次請求讀KV舊值當起點`INSERT ... ON CONFLICT DO NOTHING`，
+之後不再寫KV。部署當下KV舊值34,139，D1接續正常。前端完全沒改。
+
+**待辦**：KV綁定`VISIT_COUNTER`目前只為搬家保留唯讀，觀察幾天數字正常後可從`wrangler.toml`
+移除並重新`wrangler deploy`。部署這個Worker要用**gmail帳號**登入wrangler
+（`npx wrangler whoami`確認），學校帳號（psjh）沒有權限。
