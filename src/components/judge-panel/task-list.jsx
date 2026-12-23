@@ -1,6 +1,7 @@
 import React, {useState} from 'react';
 import PropTypes from 'prop-types';
 import styles from './judge-panel.css';
+import {isRemoteCourseCode, getRemoteCourseError} from '../../lib/remote-course.js';
 
 /**
  * MVP-33後續（方案C）：課程/題目瀏覽清單，取代BlocklyYdws的courseCode輸入代碼方式。
@@ -133,7 +134,7 @@ CourseTaskList.propTypes = {
     onSelectTask: PropTypes.func.isRequired
 };
 
-const TaskList = ({courses, onSelectTask}) => {
+const TaskList = ({courses, onLoadRemoteCourse, onSelectTask}) => {
     // 2026-08-10：公開課程（JSA00/JSB00）進入平台時預設收合，避免一進來就被一長串題目
     // 清單洗版——只有需要代碼的課程（輸入代碼後才出現）維持預設展開。
     const [collapsed, setCollapsed] = useState(() => {
@@ -145,6 +146,7 @@ const TaskList = ({courses, onSelectTask}) => {
     });
     const [codeInput, setCodeInput] = useState(() => loadSavedCode());
     const [activeCode, setActiveCode] = useState(() => loadSavedCode());
+    // false＝沒有錯誤；'invalid'＝代碼不正確；'unavailable'＝外部題目暫時載入不到；'loading'＝外部題目載入中
     const [error, setError] = useState(false);
 
     const publicCourses = courses.filter(course => !course.unlockCode);
@@ -160,8 +162,20 @@ const TaskList = ({courses, onSelectTask}) => {
             setActiveCode(trimmed);
             saveActiveCode(trimmed);
             setError(false);
+        } else if (isRemoteCourseCode(trimmed) && onLoadRemoteCourse) {
+            // 外部題目：向 Worker 要題目，成功後課程會併進 courses，這裡再把它設成目前代碼
+            setError('loading');
+            onLoadRemoteCourse(trimmed).then(course => {
+                if (course) {
+                    setActiveCode(course.unlockCode);
+                    saveActiveCode(course.unlockCode);
+                    setError(false);
+                } else {
+                    setError(getRemoteCourseError(trimmed) === 'unavailable' ? 'unavailable' : 'invalid');
+                }
+            });
         } else {
-            setError(true);
+            setError('invalid');
         }
     };
 
@@ -204,7 +218,11 @@ const TaskList = ({courses, onSelectTask}) => {
                         載入
                     </button>
                 </div>
-                {error ? <div className={styles.unlockError}>代碼不正確，請跟老師確認。</div> : null}
+                {error === 'loading' ? <div className={styles.unlockError}>題目載入中…</div> : null}
+                {error === 'unavailable' ? (
+                    <div className={styles.unlockError}>題目暫時無法載入，可能是網路不穩，請稍後再按一次「載入」。</div>
+                ) : null}
+                {error === 'invalid' ? <div className={styles.unlockError}>代碼不正確，請跟老師確認。</div> : null}
             </div>
 
             {activeCourse ? (
@@ -227,8 +245,9 @@ TaskList.propTypes = {
         unlockCode: PropTypes.string,
         tasks: PropTypes.array.isRequired
     })).isRequired,
+    onLoadRemoteCourse: PropTypes.func,
     onSelectTask: PropTypes.func.isRequired
 };
 
 export default TaskList;
-export {CourseTaskList, saveActiveCode};
+export {CourseTaskList, saveActiveCode, loadSavedCode};

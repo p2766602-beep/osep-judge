@@ -19,6 +19,7 @@
  */
 
 import manifest from './manifest.js';
+import {fetchRemoteCourse} from '../remote-course.js';
 
 const judgeContentBase = () => new URL('judge-content', document.baseURI).href;
 
@@ -58,6 +59,10 @@ export async function getCourseTasks(courseCode) {
 // 確定之後才觸發該課程完整資料的動態載入——這樣使用者只會下載自己實際點開的課程，
 // 其他課程（含還沒解鎖的私有課程）完全不會被下載。
 export async function findTaskByCode(taskCode) {
+    for (const course of remoteCourses.values()) {
+        const task = course.tasks.find(t => t.code === taskCode);
+        if (task) return {course, task};
+    }
     for (const courseMeta of manifest) {
         const taskMeta = courseMeta.tasks.find(t => t.code === taskCode);
         if (!taskMeta) continue;
@@ -70,3 +75,51 @@ export async function findTaskByCode(taskCode) {
 }
 
 export const courses = manifest;
+
+// 外部題目（2026-12-23）：符合格式的課程代碼（見 ../remote-course.js）向 Worker 要題目，
+// 把 Blockly 平台的課程物件轉成 judge-content 格式。沒有 sb3 範例答案，題目一律 loadable=false，
+// 所以課程會比照沒有範例的課程固定競賽模式。載入後留在記憶體，findTaskByCode 會先查這裡。
+const remoteCourses = new Map();
+
+function toJudgeCourse(raw) {
+    const code = String(raw.code || '').trim().toUpperCase();
+    return {
+        code,
+        title: raw.title || code,
+        mode: 'contest',
+        unlockCode: code,
+        remote: true,
+        tasks: (raw.tasks || []).map((t, i) => {
+            const id = t.id || `${code}-${i + 1}`;
+            return {
+                id,
+                code: `${code}-${id}`,
+                title: t.title || t.problemTitle || `題目 ${i + 1}`,
+                description: t.description || '',
+                inputDescription: t.inputDescription || '',
+                outputDescription: t.outputDescription || '',
+                examples: (t.examples || []).map(e => ({
+                    input: e.input,
+                    output: e.output,
+                    explanation: e.explanation || ''
+                })),
+                testCases: (t.testCases || []).map(c => ({
+                    input: c.input,
+                    expectedOutput: typeof c.expectedOutput === 'string' ? c.expectedOutput : c.output,
+                    score: typeof c.score === 'number' ? c.score : 10
+                }))
+            };
+        })
+    };
+}
+
+export async function loadRemoteCourse(courseCode) {
+    const code = String(courseCode || '').trim().toUpperCase();
+    if (remoteCourses.has(code)) return remoteCourses.get(code);
+    const raw = await fetchRemoteCourse(code);
+    if (!raw) return null;
+    const course = attachRuntimeFields(toJudgeCourse(raw));
+    remoteCourses.set(code, course);
+    courseCache.set(code, course);
+    return course;
+}

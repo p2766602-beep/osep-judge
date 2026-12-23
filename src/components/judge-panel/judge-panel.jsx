@@ -15,7 +15,8 @@ import {
     subscribeNotice,
     subscribeRestore
 } from '../../lib/ydws-work-draft.js';
-import TaskList, {CourseTaskList, saveActiveCode} from './task-list.jsx';
+import TaskList, {CourseTaskList, saveActiveCode, loadSavedCode} from './task-list.jsx';
+import {isRemoteCourseCode} from '../../lib/remote-course.js';
 import styles from './judge-panel.css';
 
 /**
@@ -656,9 +657,19 @@ const JudgePanel = ({vm}) => {
     // 針對selectedTaskCode的useEffect。
     useEffect(() => {
         let cancelled = false;
-        import(/* webpackChunkName: "judge-content" */ '../../lib/judge-content/index.js').then(mod => {
+        import(/* webpackChunkName: "judge-content" */ '../../lib/judge-content/index.js').then(async mod => {
+            // 外部題目（2026-12-23）：網址 ?course= 或上次輸入的課程代碼是外部題目代碼時，先向 Worker
+            // 要題目、併進課程清單，再交給下面的一鍵直達／還原上次程式流程（它們只認 courses 裡有的課程）
+            const params = new URLSearchParams(window.location.search);
+            const pending = [params.get('course'), loadSavedCode()].filter(code => isRemoteCourseCode(code));
+            const remote = (await Promise.all(pending.map(code => mod.loadRemoteCourse(code)))).filter(Boolean);
             if (!cancelled) {
-                setJudgeContent({courses: mod.courses, findTaskByCode: mod.findTaskByCode});
+                const remoteCodes = remote.map(course => course.code);
+                setJudgeContent({
+                    courses: [...mod.courses, ...remote.filter((course, i) => remoteCodes.indexOf(course.code) === i)],
+                    findTaskByCode: mod.findTaskByCode,
+                    loadRemoteCourse: mod.loadRemoteCourse
+                });
             }
         });
         return () => {
@@ -670,8 +681,10 @@ const JudgePanel = ({vm}) => {
     // ?course=B3-02-ListStats&task=CNT01-020），課程清單載入後自動用該代碼解鎖課程；有指定
     // task就直接開那一題，否則停在該課程的題目清單。供teaching-scaffolds/basic/自主學習教材
     // 的「前往練習」按鈕使用。代碼或題號對不到時不做任何事，維持原本的課程清單畫面。
+    const deepLinkedRef = useRef(false);
     useEffect(() => {
-        if (!judgeContent) return;
+        if (!judgeContent || deepLinkedRef.current) return;
+        deepLinkedRef.current = true;
         const params = new URLSearchParams(window.location.search);
         const code = (params.get('course') || '').trim().toLowerCase();
         if (!code) return;
@@ -691,8 +704,11 @@ const JudgePanel = ({vm}) => {
 
     // 2026-11-11：重新整理後還原上次的程式。網址沒有指定課程時，也回到上次做的那一題；
     // 「載入過範例」的標記跟著暫存一起還原，不能靠重新整理洗掉。
+    // 只還原一次：外部題目載入後 judgeContent 會更新，不能因此又跳回上次那一題
+    const restoredRef = useRef(false);
     useEffect(() => {
-        if (!judgeContent || !restoreInfo) return;
+        if (!judgeContent || !restoreInfo || restoredRef.current) return;
+        restoredRef.current = true;
         if (restoreInfo.demoLoaded) setDemoLoaded(true);
         const hasDeepLink = Boolean(new URLSearchParams(window.location.search).get('course'));
         const known = restoreInfo.taskCode && judgeContent.courses.some(course =>
@@ -884,6 +900,18 @@ const JudgePanel = ({vm}) => {
     }
 
     if (!task) {
+        // 外部題目：輸入框打的是外部題目代碼時，由 TaskList 呼叫；成功就把課程併進清單，回傳課程（失敗回傳 null）
+        const handleLoadRemoteCourse = async code => {
+            const course = await judgeContent.loadRemoteCourse(code);
+            if (course) {
+                setJudgeContent(prev => ({
+                    ...prev,
+                    courses: [...prev.courses.filter(item => item.code !== course.code), course]
+                }));
+            }
+            return course;
+        };
+
         // 2026-09-05：從題目詳情頁按「返回」回來時，viewingCourseCode會記著剛剛那一題的課程
         // 代碼——只要manifest裡找得到這個課程，就顯示該課程自己的題目清單，不要每次都砍回
         // 最上層的全部課程列表（見上面的handleBackFromTask）。
@@ -917,6 +945,7 @@ const JudgePanel = ({vm}) => {
                 ) : (
                     <TaskList
                         courses={judgeContent.courses}
+                        onLoadRemoteCourse={handleLoadRemoteCourse}
                         onSelectTask={setSelectedTaskCode}
                     />
                 )}
